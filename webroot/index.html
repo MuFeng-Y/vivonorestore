@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>vivo 禁止自动恢复</title>
+<style>
+:root{color-scheme:dark;--bg:#0d1117;--card:#161b22;--card2:#1c2330;--line:#2a3441;--tx:#e6edf3;--mut:#8b98a8;--acc:#6f9bff;--ok:#34d399;--warn:#fbbf24;--bad:#f87171}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--tx)}
+body{font:15px/1.55 system-ui,-apple-system,"MiSans","HarmonyOS Sans SC",sans-serif;padding:16px 14px 36px;max-width:760px;margin:0 auto}
+header{padding:4px 2px 10px}
+h1{font-size:21px;margin:0 0 2px}
+.sub{color:var(--mut);font-size:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;margin-top:12px}
+.card h2{margin:0 0 4px;font-size:15px}
+.desc{color:var(--mut);font-size:12px;margin:0 0 10px}
+.pill{display:inline-block;border-radius:999px;padding:1px 9px;font-size:11px;border:1px solid var(--line);background:var(--card2);color:var(--mut);white-space:nowrap}
+.pill.ok{color:var(--ok);border-color:#1c5d4d}
+.pill.warn{color:var(--warn);border-color:#5a4a1e}
+.pill.bad{color:var(--bad);border-color:#632e2e}
+.rowline{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.stat{display:flex;gap:18px;flex-wrap:wrap;font-size:12px;color:var(--mut)}
+.stat b{color:var(--tx);font-weight:600}
+.item{padding:10px 0;border-top:1px solid var(--line)}
+.item:first-child{border-top:0}
+.item .name{font-weight:600}
+.item .pkg{color:var(--mut);font-size:11.5px;word-break:break-all}
+.item .acts{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap}
+button{font:inherit;color:var(--tx);background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:5px 11px;font-size:12.5px}
+button:active{opacity:.7}
+button.main{background:var(--acc);border-color:var(--acc);color:#0b1220;font-weight:600}
+button.danger{color:var(--bad)}
+input{flex:1;min-width:150px;font:inherit;font-size:13px;background:var(--card2);border:1px solid var(--line);border-radius:10px;color:var(--tx);padding:8px 10px}
+.empty{color:var(--mut);font-size:12px;padding:6px 0}
+pre{background:#0a0e13;border:1px solid var(--line);border-radius:10px;padding:10px;font-size:11px;line-height:1.45;max-height:220px;overflow:auto;white-space:pre-wrap;word-break:break-all;color:#9db2c8}
+.core{display:flex;flex-direction:column;gap:8px}
+.core-item{border:1px solid var(--line);border-radius:12px;padding:8px 10px;background:var(--card2)}
+.core-item .rowline{justify-content:space-between;align-items:flex-start}
+.core-item .who{min-width:0;flex:1}
+.core-item .nm{font-size:13.5px;font-weight:600}
+.core-item .pk{font-size:11px;color:var(--mut);word-break:break-all}
+#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%) translateY(20px);background:#e6edf3;color:#0d1117;padding:8px 16px;border-radius:999px;font-size:13px;opacity:0;transition:.2s;pointer-events:none;z-index:9;max-width:90vw;text-align:center}
+#toast.show{opacity:1;transform:translateX(-50%)}
+.note{font-size:11.5px;color:var(--mut);margin-top:8px}
+code{font-size:11px;color:#a8c7ff}
+</style>
+</head>
+<body>
+<header>
+  <h1>vivo 禁止自动恢复</h1>
+  <div class="sub">KernelSU 模块 · vivonorestore · WebUI 配置页</div>
+</header>
+
+<div class="card">
+  <div class="stat">
+    <span>守护进程 <b id="stSvc">…</b></span>
+    <span>开机完成 <b id="stBoot">…</b></span>
+    <span>名单 <b id="stCount">0</b> 项</span>
+    <span>时间 <b id="stNow">…</b></span>
+  </div>
+</div>
+
+<div class="card">
+  <h2>卸载名单</h2>
+  <p class="desc">名单里的包会在开机后自动执行 pm uninstall --user 0，之后每 30 秒巡检一次。</p>
+  <div id="list"></div>
+  <div class="rowline" style="margin-top:10px">
+    <input id="inp" placeholder="com.example.package" spellcheck="false" autocomplete="off">
+    <button id="btnAdd" data-act="addinput">加入名单</button>
+  </div>
+  <div class="rowline" style="margin-top:10px">
+    <button class="main" id="btnApply" data-act="apply">立即执行</button>
+    <button id="btnReload" data-act="reload">刷新状态</button>
+  </div>
+</div>
+
+<div class="card">
+  <h2>被 vivo 强制恢复的核心应用</h2>
+  <p class="desc">每次开机，VivoCoreAppsGuard 只会把这些应用设回“已安装”。加入名单后，模块会在开机后再次把它们卸载。标“高危”的不要动，会导致系统不可用。</p>
+  <div class="core" id="core"></div>
+</div>
+
+<div class="card">
+  <h2>日志</h2>
+  <pre id="log">加载中…</pre>
+</div>
+
+<div id="toast"></div>
+<script>
+
+(function () {
+  'use strict';
+  var modDir = '/data/adb/modules/vivonorestore';
+  var list = [];
+  var installed = {};
+  var seq = 0;
+  var names = {
+    'com.android.packageinstaller': '软件包安装程序',
+    'com.android.systemui': '系统界面 SystemUI',
+    'com.vivo.daemonService': 'vivo 守护服务',
+    'com.android.providers.settings': '设置存储',
+    'com.android.location.fused': '融合定位',
+    'com.android.devicelockcontroller': '设备锁定控制器',
+    'com.android.wifi.resources': 'WLAN 资源',
+    'com.android.permissioncontroller': '权限控制器',
+    'com.android.sdksandbox': 'SDK 沙盒',
+    'com.android.connectivity.resources': '网络连接资源'
+  };
+  var core = [
+    ['com.android.packageinstaller', '软件包安装程序', 0],
+    ['com.android.systemui', '系统界面 SystemUI', 1],
+    ['com.android.permissioncontroller', '权限控制器', 1],
+    ['com.android.providers.settings', '设置存储', 1],
+    ['com.android.devicelockcontroller', '设备锁定控制器', 1],
+    ['com.android.sdksandbox', 'SDK 沙盒', 0],
+    ['com.android.location.fused', '融合定位', 0],
+    ['com.android.wifi.resources', 'WLAN 资源', 0],
+    ['com.android.connectivity.resources', '网络连接资源', 0],
+    ['com.vivo.daemonService', 'vivo 守护服务', 0]
+  ];
+
+  function $(id) { return document.getElementById(id); }
+  function q(s) { return "'" + String(s).replace(/'/g, "'\\''") + "'"; }
+  function toast(msg) {
+    var t = $('toast');
+    t.textContent = msg;
+    t.className = 'show';
+    clearTimeout(toast._tm);
+    toast._tm = setTimeout(function () { t.className = ''; }, 1900);
+  }
+
+  function kexec(cmd) {
+    return new Promise(function (resolve) {
+      if (!window.ksu || !window.ksu.exec) {
+        resolve({ errno: -1, stdout: '', stderr: 'no ksu bridge' });
+        return;
+      }
+      var cb = '__nr_cb_' + (++seq);
+      window[cb] = function (errno, stdout, stderr) {
+        try { delete window[cb]; } catch (e) {}
+        resolve({ errno: Number(errno), stdout: stdout || '', stderr: stderr || '' });
+      };
+      try { window.ksu.exec(cmd, '{}', cb); }
+      catch (e) { resolve({ errno: -2, stdout: '', stderr: String(e) }); }
+    });
+  }
+
+  function initInfo() {
+    try {
+      if (window.ksu && window.ksu.moduleInfo) {
+        var mi = window.ksu.moduleInfo();
+        if (typeof mi === 'string') mi = JSON.parse(mi);
+        if (mi && mi.moduleDir) modDir = mi.moduleDir;
+      }
+    } catch (e) {}
+  }
+
+  function splitList(text) {
+    var out = [];
+    (text || '').split(/\r?\n/).forEach(function (l) {
+      var i = l.indexOf('#');
+      if (i >= 0) l = l.slice(0, i);
+      l = l.replace(/[ \t\r]/g, '');
+      if (l && out.indexOf(l) < 0) out.push(l);
+    });
+    return out;
+  }
+
+  async function loadData() {
+    var r = await kexec('cat ' + q(modDir + '/list.txt'));
+    list = splitList(r.stdout);
+    var p = await kexec('pm list packages --user 0');
+    installed = {};
+    (p.stdout || '').split(/\r?\n/).forEach(function (l) {
+      l = l.trim();
+      if (l.indexOf('package:') === 0) installed[l.slice(8)] = 1;
+    });
+    var s = await kexec('sh ' + q(modDir + '/ctl.sh') + ' status');
+    var st = {};
+    (s.stdout || '').split(/\r?\n/).forEach(function (l) {
+      var i = l.indexOf('=');
+      if (i > 0) st[l.slice(0, i)] = l.slice(i + 1);
+    });
+    var svc = (st.svc || '').trim();
+    var m = svc.match(/^\d+/);
+    $('stSvc').textContent = m ? ('运行中 PID ' + m[0]) : '未运行';
+    $('stBoot').textContent = st.boot === '1' ? '是' : (st.boot || '?');
+    $('stCount').textContent = String(list.length);
+    $('stNow').textContent = st.now || '';
+    var lg = await kexec('tail -n 80 /data/local/tmp/norestore.log 2>/dev/null');
+    $('log').textContent = (lg.stdout || '').trim() || '(空)';
+  }
+
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  }
+  function btn(act, pkg, text, cls) {
+    var b = el('button', cls || '', text);
+    b.setAttribute('data-act', act);
+    if (pkg) b.setAttribute('data-pkg', pkg);
+    return b;
+  }
+
+  function render() {
+    var box = $('list');
+    box.textContent = '';
+    if (!list.length) box.appendChild(el('div', 'empty', '名单为空'));
+    list.forEach(function (pkg) {
+      var on = !!installed[pkg];
+      var it = el('div', 'item');
+      var top = el('div', 'rowline');
+      top.appendChild(el('div', 'name', names[pkg] || pkg));
+      top.appendChild(el('span', 'pill ' + (on ? 'warn' : 'ok'), on ? '仍安装' : '已卸载'));
+      it.appendChild(top);
+      it.appendChild(el('div', 'pkg', pkg));
+      var acts = el('div', 'acts');
+      if (on) acts.appendChild(btn('uninstall', pkg, '立即卸载', 'main'));
+      else acts.appendChild(btn('restore', pkg, '恢复安装并移出', ''));
+      acts.appendChild(btn('remove', pkg, '移出名单', 'danger'));
+      it.appendChild(acts);
+      box.appendChild(it);
+    });
+
+    var cb = $('core');
+    cb.textContent = '';
+    core.forEach(function (c) {
+      var pkg = c[0], nm = c[1], high = c[2];
+      var row = el('div', 'core-item');
+      var rl = el('div', 'rowline');
+      var who = el('div', 'who');
+      var nmEl = el('div', 'nm', nm + (high ? '  ⚠ 高危' : ''));
+      if (high) nmEl.style.color = 'var(--bad)';
+      who.appendChild(nmEl);
+      who.appendChild(el('div', 'pk', pkg));
+      rl.appendChild(who);
+      var right = el('div', 'rowline');
+      var inL = list.indexOf(pkg) >= 0;
+      if (installed[pkg]) right.appendChild(el('span', 'pill warn', '已安装'));
+      else right.appendChild(el('span', 'pill ok', '已卸载'));
+      if (inL) right.appendChild(el('span', 'pill', '已在名单'));
+      else right.appendChild(btn('add', pkg, '加入名单'));
+      rl.appendChild(right);
+      row.appendChild(rl);
+      cb.appendChild(row);
+    });
+  }
+
+  async function saveList(arr) {
+    list = arr.slice();
+    var text = list.join('\n') + (list.length ? '\n' : '');
+    var b64 = btoa(text);
+    var r = await kexec('sh ' + q(modDir + '/ctl.sh') + ' save ' + q(b64));
+    if ((r.stdout || '').indexOf('OK') < 0) toast('保存失败: ' + (r.stderr || r.stdout || ''));
+  }
+
+  async function refresh() {
+    await loadData();
+    render();
+  }
+
+  async function addPkg(p) {
+    p = (p || '').trim();
+    if (!/^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+$/.test(p)) { toast('包名格式不正确'); return; }
+    if (list.indexOf(p) >= 0) { toast('已在名单中'); return; }
+    await saveList(list.concat([p]));
+    toast('已加入名单，点“立即执行”马上卸载');
+    await refresh();
+  }
+
+  async function action(act, pkg) {
+    if (act === 'add') { await addPkg(pkg); return; }
+    if (act === 'addinput') { await addPkg($('inp').value); $('inp').value = ''; return; }
+    if (act === 'reload') { await refresh(); toast('已刷新'); return; }
+    if (act === 'remove') {
+      await saveList(list.filter(function (x) { return x !== pkg; }));
+      await refresh(); toast('已移出名单'); return;
+    }
+    if (act === 'apply') {
+      await kexec('sh ' + q(modDir + '/ctl.sh') + ' apply');
+      await refresh(); toast('已立即执行'); return;
+    }
+    if (act === 'uninstall') {
+      var r = await kexec('pm uninstall --user 0 ' + q(pkg));
+      await refresh();
+      toast(((r.stdout || '') + ' ' + (r.stderr || '')).trim() || '已执行');
+      return;
+    }
+    if (act === 'restore') {
+      await saveList(list.filter(function (x) { return x !== pkg; }));
+      var r2 = await kexec('pm install-existing --user 0 ' + q(pkg));
+      await refresh();
+      toast(((r2.stdout || '') + ' ' + (r2.stderr || '')).trim() || '已恢复');
+      return;
+    }
+  }
+
+  document.addEventListener('click', function (ev) {
+    var t = ev.target;
+    if (!t || !t.closest) return;
+    var b = t.closest('button[data-act]');
+    if (!b) return;
+    var act = b.getAttribute('data-act');
+    var pkg = b.getAttribute('data-pkg') || '';
+    if (b.disabled) return;
+    action(act, pkg);
+  });
+
+  function start() {
+    initInfo();
+    if (!window.ksu || !window.ksu.exec) {
+      $('stSvc').textContent = '需要 KernelSU WebUI';
+      $('log').textContent = '未检测到 ksu 桥接：请从 FinaSU 管理器的模块页面打开本页面。';
+      return;
+    }
+    loadData().then(render).catch(function (e) { toast('读取失败: ' + e); });
+  }
+  start();
+})();
+
+</script>
+</body>
+</html>
