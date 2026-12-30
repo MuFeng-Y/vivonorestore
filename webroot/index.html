@@ -40,6 +40,16 @@ pre{background:#0a0e13;border:1px solid var(--line);border-radius:10px;padding:1
 .core-item .who{min-width:0;flex:1}
 .core-item .nm{font-size:13.5px;font-weight:600}
 .core-item .pk{font-size:11px;color:var(--mut);word-break:break-all}
+.item.gone{opacity:.55}
+.item.gone .name{color:var(--mut);font-weight:500}
+.pill.gray{color:var(--mut);border-color:var(--line)}
+.mask{position:fixed;inset:0;background:rgba(0,0,0,.62);display:none;align-items:center;justify-content:center;padding:22px;z-index:30}
+.mask.show{display:flex}
+.modal{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;max-width:92vw;width:100%;box-sizing:border-box}
+.modal .mtitle{font-size:16px;font-weight:600;margin-bottom:6px}
+.modal .mbody{font-size:13px;color:var(--mut);white-space:pre-wrap;line-height:1.65;word-break:break-word}
+.modal .macts{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
+button.dangerfill{background:var(--bad);border-color:var(--bad);color:#1b0d0d;font-weight:600}
 #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%) translateY(20px);background:#e6edf3;color:#0d1117;padding:8px 16px;border-radius:999px;font-size:13px;opacity:0;transition:.2s;pointer-events:none;z-index:9;max-width:90vw;text-align:center}
 #toast.show{opacity:1;transform:translateX(-50%)}
 .note{font-size:11.5px;color:var(--mut);margin-top:8px}
@@ -57,6 +67,7 @@ code{font-size:11px;color:#a8c7ff}
     <span>守护进程 <b id="stSvc">…</b></span>
     <span>开机完成 <b id="stBoot">…</b></span>
     <span>名单 <b id="stCount">0</b> 项</span>
+    <span>备份 <b id="stBackup">…</b> 条</span>
     <span>时间 <b id="stNow">…</b></span>
   </div>
 </div>
@@ -75,6 +86,10 @@ code{font-size:11px;color:#a8c7ff}
   <div class="rowline" style="margin-top:10px">
     <button class="main" id="btnApply" data-act="apply">立即执行</button>
     <button id="btnReload" data-act="reload">刷新状态</button>
+  </div>
+  <div class="rowline" style="margin-top:10px">
+    <button data-act="restoreall">一键恢复全部已卸载</button>
+    <button data-act="undo">回滚上一步</button>
   </div>
 </div>
 
@@ -96,6 +111,23 @@ code{font-size:11px;color:#a8c7ff}
 <div class="card">
   <h2>日志</h2>
   <pre id="log">加载中…</pre>
+</div>
+
+<div class="card">
+  <h2>操作日志</h2>
+  <p class="desc">记录每次名单增删、卸载与恢复（时间来自设备）。</p>
+  <pre id="oplog">加载中…</pre>
+</div>
+
+<div id="mask" class="mask">
+  <div class="modal">
+    <div class="mtitle" id="mTitle">确认</div>
+    <div class="mbody" id="mBody"></div>
+    <div class="macts">
+      <button id="mCancel">取消</button>
+      <button id="mOk" class="main">确认</button>
+    </div>
+  </div>
 </div>
 
 <div id="toast"></div>
@@ -134,6 +166,13 @@ code{font-size:11px;color:#a8c7ff}
     ['com.vivo.daemonService', 'vivo 守护服务', 0]
   ];
 
+  var PROTECTED = ['android', 'com.android.systemui', 'com.android.permissioncontroller', 'com.android.providers.settings', 'com.android.devicelockcontroller', 'com.android.phone', 'com.android.settings', 'com.android.webview'];
+  var backupSet = {};
+  var lastOp = null;
+  try { lastOp = JSON.parse(localStorage.getItem('vivonr_lastop') || 'null'); } catch (e) { lastOp = null; }
+  function isProtected(p) { return PROTECTED.indexOf(p) >= 0; }
+  function setLastOp(op) { lastOp = op; try { localStorage.setItem('vivonr_lastop', JSON.stringify(op || null)); } catch (e) {} updateUndoBtn(); }
+  function updateUndoBtn() { var b = document.querySelector('button[data-act="undo"]'); if (b) { b.disabled = !lastOp; b.style.opacity = lastOp ? '1' : '.45'; b.textContent = lastOp ? '回滚上一步' : '没有可回滚的操作'; } }
   function $(id) { return document.getElementById(id); }
   function q(s) { return "'" + String(s).replace(/'/g, "'\\''") + "'"; }
   function toast(msg) {
@@ -143,6 +182,24 @@ code{font-size:11px;color:#a8c7ff}
     clearTimeout(toast._tm);
     toast._tm = setTimeout(function () { t.className = ''; }, 1900);
   }
+
+  var modalResolve = null;
+  function confirmBox(title, body, okText, danger) {
+    return new Promise(function (resolve) {
+      $('mTitle').textContent = title;
+      $('mBody').textContent = body;
+      $('mOk').textContent = okText || '确认';
+      $('mOk').className = danger ? 'dangerfill' : 'main';
+      $('mask').className = 'mask show';
+      modalResolve = resolve;
+    });
+  }
+  function closeModal(v) {
+    $('mask').className = 'mask';
+    if (modalResolve) { var f = modalResolve; modalResolve = null; f(v); }
+  }
+  $('mOk').addEventListener('click', function () { closeModal(true); });
+  $('mCancel').addEventListener('click', function () { closeModal(false); });
 
   function kexec(cmd) {
     return new Promise(function (resolve) {
@@ -202,6 +259,13 @@ code{font-size:11px;color:#a8c7ff}
     $('stBoot').textContent = st.boot === '1' ? '是' : (st.boot || '?');
     $('stCount').textContent = String(list.length);
     $('stNow').textContent = st.now || '';
+    $('stBackup').textContent = st.backups || '0';
+    var bk = await kexec('cut -f2 ' + q(modDir + '/backups.tsv') + ' 2>/dev/null | sort -u');
+    backupSet = {};
+    (bk.stdout || '').split(/\r?\n/).forEach(function (x) { x = x.trim(); if (x) backupSet[x] = 1; });
+    var ol = await kexec('sh ' + q(modDir + '/ctl.sh') + ' oplog');
+    $('oplog').textContent = (ol.stdout || '').trim() || '(暂无操作记录)';
+    updateUndoBtn();
     var lg = await kexec('tail -n 80 /data/local/tmp/norestore.log 2>/dev/null');
     $('log').textContent = (lg.stdout || '').trim() || '(空)';
   }
@@ -271,7 +335,8 @@ code{font-size:11px;color:#a8c7ff}
       it.appendChild(top);
       it.appendChild(el('div', 'pkg', a.p));
       var acts = el('div', 'acts');
-      if (list.indexOf(a.p) >= 0) acts.appendChild(el('span', 'pill', '已在名单'));
+      if (isProtected(a.p)) acts.appendChild(el('span', 'pill bad', '系统核心 · 禁止卸载'));
+      else if (list.indexOf(a.p) >= 0) acts.appendChild(el('span', 'pill', '已在名单'));
       else acts.appendChild(btn('searchadd', a.p, '加入名单'));
       it.appendChild(acts);
       box.appendChild(it);
@@ -297,15 +362,16 @@ code{font-size:11px;color:#a8c7ff}
     if (!list.length) box.appendChild(el('div', 'empty', '名单为空'));
     list.forEach(function (pkg) {
       var on = !!installed[pkg];
-      var it = el('div', 'item');
+      var it = el('div', 'item' + (on ? '' : ' gone'));
       var top = el('div', 'rowline');
       top.appendChild(el('div', 'name', names[pkg] || pkg));
-      top.appendChild(el('span', 'pill ' + (on ? 'warn' : 'ok'), on ? '仍安装' : '已卸载'));
+      top.appendChild(el('span', 'pill ' + (on ? 'warn' : 'gray'), on ? '仍安装' : '已卸载'));
       it.appendChild(top);
       it.appendChild(el('div', 'pkg', pkg));
+      if (!on) it.appendChild(el('div', 'note', backupSet[pkg] ? '已变灰 · 已卸载；已保留 APK 路径备份，可点「恢复安装」还原' : '已变灰 · 已卸载；可点「恢复安装」尝试还原'));
       var acts = el('div', 'acts');
       if (on) acts.appendChild(btn('uninstall', pkg, '立即卸载', 'main'));
-      else acts.appendChild(btn('restore', pkg, '恢复安装并移出', ''));
+      else acts.appendChild(btn('restore', pkg, '恢复安装', ''));
       acts.appendChild(btn('remove', pkg, '移出名单', 'danger'));
       it.appendChild(acts);
       box.appendChild(it);
@@ -326,13 +392,18 @@ code{font-size:11px;color:#a8c7ff}
       var right = el('div', 'rowline');
       var inL = list.indexOf(pkg) >= 0;
       if (installed[pkg]) right.appendChild(el('span', 'pill warn', '已安装'));
-      else right.appendChild(el('span', 'pill ok', '已卸载'));
-      if (inL) right.appendChild(el('span', 'pill', '已在名单'));
+      else right.appendChild(el('span', 'pill gray', '已卸载'));
+      if (isProtected(pkg)) right.appendChild(el('span', 'pill bad', '已保护 · 禁止卸载'));
+      else if (inL) right.appendChild(el('span', 'pill', '已在名单'));
       else right.appendChild(btn('add', pkg, '加入名单'));
       rl.appendChild(right);
       row.appendChild(rl);
       cb.appendChild(row);
     });
+  }
+
+  function logOp(action, pkg, detail) {
+    return kexec('sh ' + q(modDir + '/ctl.sh') + ' oplogadd ' + q(action) + ' ' + q(pkg || '-') + ' ' + q(detail || '-'));
   }
 
   async function saveList(arr) {
@@ -352,42 +423,132 @@ code{font-size:11px;color:#a8c7ff}
   async function addPkg(p) {
     p = (p || '').trim();
     if (!/^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+$/.test(p)) { toast('包名格式不正确'); return; }
+    if (isProtected(p)) { toast('⛔ 系统核心组件，禁止加入卸载名单'); return; }
     if (list.indexOf(p) >= 0) { toast('已在名单中'); return; }
+    var ok = await confirmBox('加入卸载名单？', (names[p] || p) + '\n' + p + '\n\n加入后：30 秒内自动卸载该应用，开机后也会再次卸载。\n此操作可用「回滚上一步」撤销。', '确认加入');
+    if (!ok) return;
+    var before = list.slice();
     await saveList(list.concat([p]));
+    await logOp('add', p, '加入名单');
+    setLastOp({ kind: 'add', pkg: p, prevList: before, ts: Date.now() });
     toast('已加入名单，点“立即执行”马上卸载');
     await refresh();
   }
 
-  async function action(act, pkg) {
-    if (act === 'add') { await addPkg(pkg); return; }
-    if (act === 'addinput') { await addPkg($('inp').value); $('inp').value = ''; return; }
-    if (act === 'searchadd') { await addPkg(pkg); return; }
-    if (act === 'reload') { await refresh(); toast('已刷新'); return; }
-    if (act === 'gosc') {
-      var sq = $('appq');
-      if (sq) sq.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      return;
+  async function undoLast() {
+    if (!lastOp) { toast('没有可回滚的操作'); return; }
+    var op = lastOp;
+    var dmap = { add: '撤销「加入名单」', remove: '撤销「移出名单」', uninstall: '撤销卸载并恢复安装', apply: '撤销「立即执行」并恢复', restore: '撤销「恢复安装」', restoreall: '撤销「全部恢复」' };
+    var ok = await confirmBox('回滚上一步？', (dmap[op.kind] || '回滚上一步') + '\n' + (op.pkg || ((op.pkgs || []).length + ' 个应用')) + '\n\n将把卸载名单改回这一步操作之前的状态。', '回滚');
+    if (!ok) return;
+    if (op.kind === 'add' || op.kind === 'remove') {
+      await saveList(op.prevList || []);
+      await logOp('undo', op.pkg || '-', '回滚：' + op.kind);
+      await refresh(); toast('已回滚上一步'); setLastOp(null); return;
     }
+    if (op.kind === 'uninstall') {
+      await saveList((op.prevList || []).filter(function (x) { return x !== op.pkg; }));
+      await kexec('sh ' + q(modDir + '/ctl.sh') + ' restore ' + q(op.pkg));
+      await logOp('undo', op.pkg, '回滚卸载并恢复安装');
+      await refresh(); toast('已回滚上一步'); setLastOp(null); return;
+    }
+    if (op.kind === 'restore') {
+      await saveList(op.prevList || []);
+      await logOp('undo', op.pkg, '回滚恢复：重新加入名单');
+      await refresh(); toast('已回滚上一步'); setLastOp(null); return;
+    }
+    if (op.kind === 'apply') {
+      var keep = (op.prevList || []).filter(function (x) { return (op.pkgs || []).indexOf(x) < 0; });
+      await saveList(keep);
+      for (var k = 0; k < (op.pkgs || []).length; k++) {
+        await kexec('sh ' + q(modDir + '/ctl.sh') + ' restore ' + q(op.pkgs[k]));
+      }
+      await logOp('undo', '-', '回滚立即执行，恢复 ' + (op.pkgs || []).length + ' 个');
+      await refresh(); toast('已回滚上一步'); setLastOp(null); return;
+    }
+    if (op.kind === 'restoreall') {
+      await saveList(op.prevList || []);
+      await logOp('undo', '-', '回滚全部恢复：名单已还原');
+      await refresh(); toast('已回滚上一步'); setLastOp(null); return;
+    }
+    setLastOp(null);
+  }
+
+  async function action(act, pkg) {
+    if (act === 'add' || act === 'searchadd') { await addPkg(pkg); return; }
+    if (act === 'addinput') { var v = $('inp').value; await addPkg(v); $('inp').value = ''; return; }
+    if (act === 'reload') { await refresh(); toast('已刷新'); return; }
+    if (act === 'gosc') { var sq = $('appq'); if (sq) sq.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
+    if (act === 'undo') { await undoLast(); return; }
+
     if (act === 'remove') {
+      var ok = await confirmBox('移出卸载名单？', pkg + '\n\n移出后不会再自动卸载它；已卸载的应用需另行点「恢复安装」。', '移出');
+      if (!ok) return;
+      var before = list.slice();
       await saveList(list.filter(function (x) { return x !== pkg; }));
+      await logOp('remove', pkg, '移出名单');
+      setLastOp({ kind: 'remove', pkg: pkg, prevList: before, ts: Date.now() });
       await refresh(); toast('已移出名单'); return;
     }
+
+    if (act === 'uninstall') {
+      var ok = await confirmBox('立即卸载该应用？', pkg + '\n\n将执行 pm uninstall --user 0；卸载前会自动记录 APK 路径备份，之后可点「恢复安装」还原。', '卸载');
+      if (!ok) return;
+      var before = list.slice();
+      var r = await kexec('pm uninstall --user 0 ' + q(pkg));
+      var out = ((r.stdout || '') + ' ' + (r.stderr || '')).trim();
+      await logOp('manual-uninstall', pkg, out);
+      setLastOp({ kind: 'uninstall', pkg: pkg, prevList: before, ts: Date.now() });
+      await refresh();
+      toast(out || '已执行');
+      return;
+    }
+
     if (act === 'apply') {
+      var targets = list.filter(function (x) { return installed[x]; });
+      if (!targets.length) { toast('名单中的应用都已卸载，没有可执行的'); return; }
+      var ok = await confirmBox('立即执行卸载？', '将对名单中仍安装的 ' + targets.length + ' 个应用执行 pm uninstall --user 0。\n\n' + targets.slice(0, 12).join('\n') + (targets.length > 12 ? '\n…' : '') + '\n\n可用「回滚上一步」还原。', '执行卸载');
+      if (!ok) return;
+      var before = list.slice();
       await kexec('sh ' + q(modDir + '/ctl.sh') + ' apply');
+      await logOp('apply', '-', '手动立即执行，目标 ' + targets.length + ' 个');
+      setLastOp({ kind: 'apply', pkgs: targets, prevList: before, ts: Date.now() });
       await refresh(); toast('已立即执行'); return;
     }
-    if (act === 'uninstall') {
-      var r = await kexec('pm uninstall --user 0 ' + q(pkg));
-      await refresh();
-      toast(((r.stdout || '') + ' ' + (r.stderr || '')).trim() || '已执行');
-      return;
-    }
+
     if (act === 'restore') {
+      var ok = await confirmBox('恢复安装？', pkg + '\n\n将使用保留的 APK 备份重新安装，并把该应用移出卸载名单（否则 30 秒后会被再次卸载）。', '恢复安装');
+      if (!ok) return;
+      var before = list.slice();
       await saveList(list.filter(function (x) { return x !== pkg; }));
-      var r2 = await kexec('pm install-existing --user 0 ' + q(pkg));
-      await refresh();
-      toast(((r2.stdout || '') + ' ' + (r2.stderr || '')).trim() || '已恢复');
-      return;
+      var r2 = await kexec('sh ' + q(modDir + '/ctl.sh') + ' restore ' + q(pkg));
+      var out2 = ((r2.stdout || '') + ' ' + (r2.stderr || '')).trim();
+      await logOp('restore', pkg, out2);
+      if (out2.indexOf('FAILED') >= 0 || out2.indexOf('NO_BACKUP') >= 0) {
+        toast('恢复失败: ' + out2);
+      } else {
+        setLastOp({ kind: 'restore', pkg: pkg, prevList: before, ts: Date.now() });
+        toast('已恢复: ' + pkg);
+      }
+      await refresh(); return;
+    }
+
+    if (act === 'restoreall') {
+      var missing = list.filter(function (x) { return !installed[x]; });
+      if (!missing.length) { toast('没有已卸载的应用需要恢复'); return; }
+      var ok = await confirmBox('一键恢复全部已卸载？', '将恢复名单中 ' + missing.length + ' 个已卸载的应用，并清空卸载名单（防止 30 秒巡检再次卸载）。\n\n对应 APK 路径来自卸载前保留的备份。', '全部恢复');
+      if (!ok) return;
+      var before = list.slice();
+      var b64 = btoa(list.join('\n') + (list.length ? '\n' : ''));
+      await saveList([]);
+      var r3 = await kexec('sh ' + q(modDir + '/ctl.sh') + ' restoreall ' + q(b64));
+      var out3 = ((r3.stdout || '') + ' ' + (r3.stderr || '')).trim();
+      var m3 = out3.match(/RESTOREALL_DONE ok=(\d+) fail=(\d+)/);
+      await logOp('restoreall', '-', m3 ? ('ok=' + m3[1] + ' fail=' + m3[2]) : out3);
+      if (m3) toast('恢复完成：成功 ' + m3[1] + '，失败 ' + m3[2]);
+      else toast(out3 || '已执行');
+      setLastOp({ kind: 'restoreall', prevList: before, ts: Date.now() });
+      await refresh(); return;
     }
   }
 

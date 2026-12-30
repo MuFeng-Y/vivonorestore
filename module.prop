@@ -1,6 +1,6 @@
 id=vivonorestore
 name=vivo 禁止系统应用自动恢复
-version=1.2
-versionCode=3
+version=1.3
+versionCode=4
 author=MuFeng-Y
-description=阻止 vivo 的 VivoCoreAppsGuard 在开机时把已卸载的核心系统应用恢复安装；带 WebUI 配置页面（名单增删 + 搜索应用加入）。
+description=阻止 vivo VivoCoreAppsGuard 开机/巡检时自动恢复已卸载的系统应用；WebUI 可增删名单、搜索应用、确认弹窗、核心应用硬保护、卸载备份、一键恢复与回滚、操作日志。
