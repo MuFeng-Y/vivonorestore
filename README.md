@@ -1,4 +1,4 @@
-# vivo NoRestore（KernelSU 模块 vivonorestore v1.1）
+# vivo NoRestore（KernelSU 模块 vivonorestore v1.2）
 
 > **AI 生成声明**：本模块的脚本、WebUI 页面与本 README 由 AI（DeepSeek Harness 的编程 Agent）生成；用户提出需求并在真机上执行了安装与验证。发布者不对使用本模块造成的任何后果负责，请自行评估风险并做好备份。
 
@@ -13,7 +13,7 @@ vivo 的 com.android.server.pm.VivoCoreAppsGuard.checkAndRestoreCoreApps（由 P
 非核心的系统应用（测过 com.vivo.compass）root 卸载后重启不会恢复。
 
 ## 安装
-1. 在 Releases 页下载 `vivonorestore-v1.1.zip`。
+1. 在 Releases 页下载 `vivonorestore-v1.2.zip`。
 2. 手机打开 FinaSU 管理器 → 模块 → 右下角 安装 → 选择该 zip → 重启。
 3. 重启后：FinaSU 管理器 → 模块 → vivonorestore 卡片上的 WebUI 标签 → 卡片展开后点“打开”。
 
@@ -33,6 +33,9 @@ KernelSU service 运行 service.sh：
       恢复安装并移出   pm install-existing --user 0 <pkg> 并从名单删除
       移出名单        只从 list.txt 删除
   · 输入框 + “加入名单”：添加任意包名（自动写回 list.txt）
+  · 搜索应用（v1.2 新增）：输入应用名或包名即可搜索。页面通过 FinaSU WebUI 桥
+    window.ksu.listPackages('system'|'user') + window.ksu.getPackagesInfo(...) 取到
+    appLabel，结果里直接点“加入名单”；桥不可用时回退为 pm list packages 的包名列表。
   · “立即执行” = sh ctl.sh apply；“刷新状态” = 重新读取
   · 被 vivo 强制恢复的核心应用：10 个核心包，可一键加入名单（⚠ 高危：systemui、permissioncontroller、
     providers.settings、devicelockcontroller，别动；其余也请谨慎）
@@ -51,3 +54,4 @@ list.txt：每行一个包名，# 开头为注释。保存后立即 apply 或等
 v1.0：2026-12-23 06:14:54 重启 → 模块在 06:15:36 记录 "uninstall com.android.packageinstaller -> Success"；
       之后 dumpsys package 显示 User 0 installed=false；2 分钟内没回来，system_server 稳定，logcat crash 0。
 v1.1：WebUI 实测通过（刷新、加入 com.vivo.compass、立即执行→compass 被卸载、移出名单→名单剩 1 项）。
+v1.2：新增“搜索应用”框（按应用名/包名过滤），实测见 Release 说明。

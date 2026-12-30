@@ -62,7 +62,10 @@ code{font-size:11px;color:#a8c7ff}
 </div>
 
 <div class="card">
-  <h2>卸载名单</h2>
+  <div class="rowline" style="justify-content:space-between">
+    <h2>卸载名单</h2>
+    <button data-act="gosc">搜索应用 ↓</button>
+  </div>
   <p class="desc">名单里的包会在开机后自动执行 pm uninstall --user 0，之后每 30 秒巡检一次。</p>
   <div id="list"></div>
   <div class="rowline" style="margin-top:10px">
@@ -73,6 +76,15 @@ code{font-size:11px;color:#a8c7ff}
     <button class="main" id="btnApply" data-act="apply">立即执行</button>
     <button id="btnReload" data-act="reload">刷新状态</button>
   </div>
+</div>
+
+<div class="card">
+  <h2>搜索应用</h2>
+  <p class="desc">按应用名或包名搜索手机上的应用，点“加入名单”会加到上面的卸载名单。列表来自 FinaSU WebUI 的 listPackages / getPackagesInfo 桥接。</p>
+  <div class="rowline">
+    <input id="appq" placeholder="应用名或包名，如 天气 / com.vivo" spellcheck="false" autocomplete="off">
+  </div>
+  <div id="searchres"></div>
 </div>
 
 <div class="card">
@@ -94,6 +106,8 @@ code{font-size:11px;color:#a8c7ff}
   var modDir = '/data/adb/modules/vivonorestore';
   var list = [];
   var installed = {};
+  var appIndex = null;
+  var appPromise = null;
   var seq = 0;
   var names = {
     'com.android.packageinstaller': '软件包安装程序',
@@ -192,6 +206,78 @@ code{font-size:11px;color:#a8c7ff}
     $('log').textContent = (lg.stdout || '').trim() || '(空)';
   }
 
+  function loadApps() {
+    if (appIndex) return Promise.resolve(appIndex);
+    if (appPromise) return appPromise;
+    appPromise = new Promise(function (resolve) {
+      function finish(arr) {
+        arr.sort(function (a, b) { return String(a.n).localeCompare(String(b.n), 'zh'); });
+        appIndex = arr;
+        resolve(arr);
+      }
+      var arr = [];
+      var seen = {};
+      try {
+        if (window.ksu && window.ksu.listPackages && window.ksu.getPackagesInfo) {
+          var all = JSON.parse(window.ksu.listPackages('system')).concat(JSON.parse(window.ksu.listPackages('user')));
+          var info = JSON.parse(window.ksu.getPackagesInfo(JSON.stringify(all)));
+          (info || []).forEach(function (it) {
+            if (it && it.packageName && !it.error && !seen[it.packageName]) {
+              seen[it.packageName] = 1;
+              arr.push({ p: it.packageName, n: it.appLabel || it.packageName, sys: !!it.isSystem });
+            }
+          });
+        }
+      } catch (e) {}
+      kexec('pm list packages --user 0').then(function (r) {
+        (r.stdout || '').split(/\r?\n/).forEach(function (l) {
+          l = l.trim();
+          if (l.indexOf('package:') === 0) {
+            var pk = l.slice(8);
+            if (!seen[pk]) { seen[pk] = 1; arr.push({ p: pk, n: pk, sys: false }); }
+          }
+        });
+        finish(arr);
+      });
+    });
+    return appPromise;
+  }
+
+  function renderSearch() {
+    var box = $('searchres');
+    if (!box) return;
+    box.textContent = '';
+    if (appIndex === null) {
+      box.appendChild(el('div', 'empty', '正在读取应用列表…'));
+      loadApps().then(renderSearch);
+      return;
+    }
+    if (!appIndex.length) { box.appendChild(el('div', 'empty', '没有读到应用列表')); return; }
+    var kw = ($('appq').value || '').trim().toLowerCase();
+    if (!kw) {
+      box.appendChild(el('div', 'empty', '共 ' + appIndex.length + ' 个应用，输入关键词开始搜索（例如：天气、相机、com.vivo）'));
+      return;
+    }
+    var hit = appIndex.filter(function (a) {
+      return String(a.n || '').toLowerCase().indexOf(kw) >= 0 || a.p.toLowerCase().indexOf(kw) >= 0;
+    });
+    if (!hit.length) { box.appendChild(el('div', 'empty', '没有匹配的应用')); return; }
+    box.appendChild(el('div', 'empty', '找到 ' + hit.length + ' 个应用' + (hit.length > 40 ? '，只显示前 40 个，继续输入可缩小范围' : '')));
+    hit.slice(0, 40).forEach(function (a) {
+      var it = el('div', 'item');
+      var top = el('div', 'rowline');
+      top.appendChild(el('div', 'name', a.n));
+      top.appendChild(el('span', 'pill ' + (installed[a.p] ? 'warn' : 'ok'), installed[a.p] ? '仍安装' : '已卸载'));
+      it.appendChild(top);
+      it.appendChild(el('div', 'pkg', a.p));
+      var acts = el('div', 'acts');
+      if (list.indexOf(a.p) >= 0) acts.appendChild(el('span', 'pill', '已在名单'));
+      else acts.appendChild(btn('searchadd', a.p, '加入名单'));
+      it.appendChild(acts);
+      box.appendChild(it);
+    });
+  }
+
   function el(tag, cls, text) {
     var e = document.createElement(tag);
     if (cls) e.className = cls;
@@ -260,6 +346,7 @@ code{font-size:11px;color:#a8c7ff}
   async function refresh() {
     await loadData();
     render();
+    renderSearch();
   }
 
   async function addPkg(p) {
@@ -274,7 +361,13 @@ code{font-size:11px;color:#a8c7ff}
   async function action(act, pkg) {
     if (act === 'add') { await addPkg(pkg); return; }
     if (act === 'addinput') { await addPkg($('inp').value); $('inp').value = ''; return; }
+    if (act === 'searchadd') { await addPkg(pkg); return; }
     if (act === 'reload') { await refresh(); toast('已刷新'); return; }
+    if (act === 'gosc') {
+      var sq = $('appq');
+      if (sq) sq.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
     if (act === 'remove') {
       await saveList(list.filter(function (x) { return x !== pkg; }));
       await refresh(); toast('已移出名单'); return;
@@ -316,7 +409,8 @@ code{font-size:11px;color:#a8c7ff}
       $('log').textContent = '未检测到 ksu 桥接：请从 FinaSU 管理器的模块页面打开本页面。';
       return;
     }
-    loadData().then(render).catch(function (e) { toast('读取失败: ' + e); });
+    $('appq').addEventListener('input', function () { renderSearch(); });
+    loadData().then(function () { render(); renderSearch(); }).catch(function (e) { toast('读取失败: ' + e); });
   }
   start();
 })();
