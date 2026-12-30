@@ -439,7 +439,8 @@ code{font-size:11px;color:#a8c7ff}
     if (!lastOp) { toast('没有可回滚的操作'); return; }
     var op = lastOp;
     var dmap = { add: '撤销「加入名单」', remove: '撤销「移出名单」', uninstall: '撤销卸载并恢复安装', apply: '撤销「立即执行」并恢复', restore: '撤销「恢复安装」', restoreall: '撤销「全部恢复」' };
-    var ok = await confirmBox('回滚上一步？', (dmap[op.kind] || '回滚上一步') + '\n' + (op.pkg || ((op.pkgs || []).length + ' 个应用')) + '\n\n将把卸载名单改回这一步操作之前的状态。', '回滚');
+    var ud = op.pkg || (op.kind === 'restoreall' ? ((op.prevList || []).length + ' 项名单') : ((op.pkgs || []).length + ' 个应用'));
+    var ok = await confirmBox('回滚上一步？', (dmap[op.kind] || '回滚上一步') + '\n' + ud + '\n\n将把卸载名单改回这一步操作之前的状态。', '回滚');
     if (!ok) return;
     if (op.kind === 'add' || op.kind === 'remove') {
       await saveList(op.prevList || []);
